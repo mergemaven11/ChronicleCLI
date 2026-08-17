@@ -1,119 +1,422 @@
 # ChronicleCLI
 
-**ChronicleCLI** is a command-line application for keeping a personal journal. It allows users to add, view, and manage journal entries efficiently from the terminal. Whether you want to jot down your thoughts, record daily activities, or maintain notes, ChronicleCLI provides a simple and intuitive interface to do so.
+> **A production-minded Python CLI designed to demonstrate Platform Engineering fundamentals: automation, configuration, reliability, packaging, containers, diagnostics, and CI/CD.**
 
-## Features
+ChronicleCLI uses a personal journal as the workload, but the engineering focus is the platform around it. The project is intentionally designed like an operational tool: it has predictable configuration, machine-readable interfaces, health diagnostics, durable persistence, schema migration, backups, installable packaging, container support, and a gated CI pipeline.
 
-- **Add Entries**: Quickly add new journal entries with titles and content.
-- **View Entries**: Display all journal entries or view specific entries by date.
-- **Search Entries**: Search for entries by keyword or date.
-- **Delete Entries**: Remove unwanted entries from your journal.
-- **Edit Entries**: Modify existing entries.
-- **Export Entries**: Export entries to a text file for backup or sharing.
+The goal is not simply to build CRUD in Python. The goal is to show how a small application can be made **reliable, automatable, observable through diagnostics, portable, and safe to operate**.
 
-## Installation
+---
 
-To install ChronicleCLI, you need to have Python installed on your machine. You can install ChronicleCLI by cloning the repository and running the setup script.
+## Platform Engineering focus
+
+ChronicleCLI demonstrates several concerns that show up in real platform and infrastructure work:
+
+| Platform concern | ChronicleCLI implementation |
+| --- | --- |
+| **Automation interfaces** | Human-friendly Rich output plus `--json` for scripts, pipelines, and tooling |
+| **Configuration management** | OS-aware defaults with `CHRONICLE_DATA_DIR` and `CHRONICLE_LOG_LEVEL` overrides |
+| **Reliability** | Atomic same-filesystem writes using temporary files and `os.replace` |
+| **Recovery** | Bounded rolling backups plus explicit point-in-time backups |
+| **Health checks** | `chronicle doctor` validates runtime, storage, readability, and writability |
+| **Backward compatibility** | Versioned storage schema with migration from the original ChronicleCLI format |
+| **Artifact management** | Installable Python package with a real `chronicle` console command |
+| **Containerization** | Docker image with persistent `/data` storage |
+| **CI/CD** | Python version matrix, test gates, package build, container build, and smoke tests |
+| **Developer experience** | Makefile workflows, editable install, deterministic CLI commands, architecture docs |
+| **Failure semantics** | Non-zero exit behavior for failed diagnostics and operational errors |
+
+See [`docs/architecture.md`](docs/architecture.md) for the design rationale and failure boundaries.
+
+---
+
+## Architecture
+
+ChronicleCLI separates presentation, business logic, persistence, and configuration so the same core behavior can support both interactive use and automation.
+
+```text
+┌─────────────────────────────────────┐
+│          Typer CLI + Rich UX        │
+│        cli/app.py + cli/ui.py       │
+└──────────────────┬──────────────────┘
+                   │
+┌──────────────────▼──────────────────┐
+│         Journal business logic      │
+│          cli/handlers.py            │
+└──────────────────┬──────────────────┘
+                   │
+┌──────────────────▼──────────────────┐
+│       Durable persistence layer     │
+│          cli/storage.py             │
+│                                     │
+│ schema migration • atomic writes    │
+│ rolling backups  • validation       │
+└──────────────────┬──────────────────┘
+                   │
+┌──────────────────▼──────────────────┐
+│       Runtime configuration         │
+│           cli/config.py             │
+│                                     │
+│ OS defaults • environment overrides │
+└─────────────────────────────────────┘
+```
+
+This separation is deliberate. A platform-oriented CLI should not couple terminal rendering to state management or persistence behavior.
+
+---
+
+## Operational characteristics
+
+### Durable writes
+
+Journal mutations do not overwrite the active data file in place. ChronicleCLI writes to a temporary file on the same filesystem and then replaces the original with `os.replace`.
+
+That reduces the chance of leaving a partially written JSON document if a write is interrupted.
+
+### Backups and recovery
+
+Mutating operations maintain bounded rolling backups. You can also create an explicit point-in-time backup:
 
 ```bash
-git clone https://github.com/yourusername/ChronicleCLI.git
+chronicle backup
+chronicle backup --output ./backup/entries.json
+```
+
+### Versioned schema and migration
+
+Older ChronicleCLI versions stored a bare JSON list and fields such as `Title`, `Entry`, and `timestamp`.
+
+The current persistence layer can read that legacy format, normalize it into the versioned schema, and write future changes using the new format.
+
+This provides a small but concrete example of **backward-compatible data migration**.
+
+### Health diagnostics
+
+`doctor` acts as an application health check:
+
+```bash
+chronicle doctor
+```
+
+It checks the effective runtime and storage environment, including:
+
+- Python compatibility
+- data-directory availability
+- data-directory writability
+- journal readability
+- effective storage path
+
+For automation:
+
+```bash
+chronicle doctor --json
+```
+
+A failed health check exits non-zero so it can participate in shell scripts, CI jobs, container probes, or deployment validation.
+
+---
+
+## Automation-first CLI design
+
+ChronicleCLI supports two consumers at the same time:
+
+1. **Humans** get Rich tables, panels, colors, prompts, and short IDs.
+2. **Automation** gets deterministic commands, JSON output, explicit flags, and meaningful exit behavior.
+
+Examples:
+
+```bash
+chronicle list --json
+chronicle search docker --json
+chronicle stats --json
+chronicle config --json
+chronicle doctor --json
+```
+
+That means downstream tooling does not need to scrape decorative terminal output.
+
+Example with `jq`:
+
+```bash
+chronicle stats --json | jq '.entries'
+```
+
+---
+
+## CI/CD pipeline
+
+ChronicleCLI consolidates validation into a single GitHub Actions pipeline with explicit dependencies between stages.
+
+```text
+                ┌─────────────────┐
+                │   Pull Request  │
+                └────────┬────────┘
+                         │
+              ┌──────────▼──────────┐
+              │ Python Test Matrix  │
+              │ 3.10 • 3.11 • 3.12 │
+              └──────────┬──────────┘
+                         │
+               ┌─────────┴─────────┐
+               │                   │
+      ┌────────▼────────┐  ┌───────▼────────┐
+      │ Package Build   │  │ Container Build│
+      │ wheel + sdist   │  │ + smoke test   │
+      └─────────────────┘  └────────────────┘
+```
+
+The workflow validates:
+
+- Python 3.10, 3.11, and 3.12 compatibility
+- syntax compilation
+- unit tests
+- installed CLI smoke behavior
+- Python wheel and source-distribution construction
+- Docker image construction
+- containerized CLI smoke behavior
+
+Concurrency cancellation prevents obsolete runs from consuming unnecessary CI time when newer commits replace them.
+
+---
+
+## Containerization
+
+Build the image locally:
+
+```bash
+docker build -t chroniclecli:local .
+```
+
+Run a health check:
+
+```bash
+docker run --rm \
+  -v chronicle-data:/data \
+  chroniclecli:local doctor
+```
+
+Create data inside a persistent Docker volume:
+
+```bash
+docker run --rm \
+  -v chronicle-data:/data \
+  chroniclecli:local add \
+  --title "Container lifecycle test" \
+  --content "Journal state persists outside the container filesystem" \
+  --tag platform
+```
+
+The `/data` volume separates persistent application state from the ephemeral container lifecycle.
+
+---
+
+## Configuration
+
+ChronicleCLI uses per-user application data directories by default rather than writing runtime state into the repository.
+
+| Platform | Default data directory |
+| --- | --- |
+| Linux | `$XDG_DATA_HOME/chronicle-cli` or `~/.local/share/chronicle-cli` |
+| macOS | `~/Library/Application Support/ChronicleCLI` |
+| Windows | `%APPDATA%\ChronicleCLI` |
+
+Environment variables allow the same binary to run cleanly across laptops, CI runners, containers, and test environments:
+
+```bash
+export CHRONICLE_DATA_DIR=/srv/chronicle
+export CHRONICLE_LOG_LEVEL=INFO
+```
+
+Inspect the resolved runtime configuration:
+
+```bash
+chronicle config
+chronicle config --json
+```
+
+---
+
+## Quick start
+
+### Poetry
+
+```bash
+git clone https://github.com/mergemaven11/ChronicleCLI.git
 cd ChronicleCLI
 poetry install
+poetry run chronicle --help
 ```
 
-## Usage
-
-Once installed, you can start using ChronicleCLI by running the journal.py script.
+### Standard Python environment
 
 ```bash
-python -m journal
+git clone https://github.com/mergemaven11/ChronicleCLI.git
+cd ChronicleCLI
+python -m venv .venv
 ```
 
-## Commands
-
-ChronicleCLI supports the following commands:
-
-| Command         | Description                                           |
-|-----------------|-------------------------------------------------------|
-| Add Entry       | Add a new journal entry.                              |
-| View Entries    | View all journal entries.                             |
-| Search Entries  | Search for entries by keyword or date.                |
-| Delete Entry    | Delete a journal entry by date.                       |
-| Edit Entry      | Edit an existing journal entry.                       |
-| Export Entries  | Export entries to a text file.                        |
-
-### Examples
-
-#### Adding an Entry
+Activate the environment:
 
 ```bash
-$ python journal.py
-ChronicleCLI> add
-Title: My First Entry
-Content: Today I started using ChronicleCLI. It's really cool!
-Entry added successfully!
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+
+# macOS / Linux
+source .venv/bin/activate
 ```
 
-#### Viewing Entries
+Install ChronicleCLI:
 
 ```bash
-$ python journal.py
-ChronicleCLI> view
-Date: 2023-05-16
-Title: My First Entry
-Content: Today I started using ChronicleCLI. It's really cool!
+python -m pip install -e .
+chronicle --help
 ```
 
-#### Searching Entries
+The project remains compatible with the original source-checkout entry point:
 
 ```bash
-$ python journal.py
-ChronicleCLI> search
-Keyword or Date: started
-Date: 2023-05-16
-Title: My First Entry
-Content: Today I started using ChronicleCLI. It's really cool!
+python journal.py --help
 ```
 
-#### Deleting an Entry
+---
+
+## Command surface
+
+```text
+chronicle add
+chronicle list
+chronicle view <id>
+chronicle search <query>
+chronicle edit <id>
+chronicle delete <id>
+chronicle stats
+chronicle backup
+chronicle export
+chronicle config
+chronicle doctor
+```
+
+### Add
 
 ```bash
-$ python journal.py
-ChronicleCLI> delete
-Date: 2023-05-16
-Are you sure you want to delete the entry for 2023-05-16? (y/n): y
-Entry deleted successfully!
+chronicle add \
+  --title "Incident review" \
+  --content "Traced a container networking issue to an incorrect route" \
+  --tag docker \
+  --tag networking \
+  --mood focused
 ```
 
-### Contributing
+For longer notes, use your configured terminal editor:
 
-We welcome contributions to improve the code quality of this project! Before submitting a pull request, please ensure that your changes adhere to our coding standards and pass all code quality checks.
-
-### Code Quality Checks
-
-We use various tools to maintain code quality, including formatting, linting, and static analysis. These tools are integrated into our development workflow using `pre-commit`, a framework for managing and maintaining multi-language pre-commit hooks.
-
-To ensure that your changes meet our code quality standards, we recommend running `pre-commit` before committing your changes. This can be done by running the following command in your terminal:
-
-```sh
-pre-commit run -a
+```bash
+chronicle add --title "Postmortem notes" --editor
 ```
 
-This command will execute all pre-commit hooks defined in our configuration file .pre-commit-config.yaml on all files in the repository.
+### List and filter
 
+```bash
+chronicle list
+chronicle list --limit 5
+chronicle list --tag platform
+chronicle list --mood focused
+```
 
-### Running Tests
+### Search
 
-Before submitting a pull request, please make sure that your changes are covered by tests and that all existing tests pass. You can run the tests locally by following the instructions in our README file.
+```bash
+chronicle search docker
+chronicle search "health check" --tag platform
+```
 
-### Pull Request Guidelines
+Search covers titles, content, tags, mood, and timestamps.
 
-When submitting a pull request, please ensure the following:
+### Edit
 
-- Provide a clear and descriptive title for the pull request.
-- Explain the purpose of the changes and provide context in the pull request description.
-- Include any necessary documentation updates.
-- Ensure that your code adheres to our coding standards and passes all code quality checks.
-- Reference any related issues or pull requests in the description.
+```bash
+chronicle edit a1b2c3d4 --mood proud --tag linux
+chronicle edit a1b2c3d4 --editor
+chronicle edit a1b2c3d4 --replace-tags --tag platform --tag reliability
+```
 
-Thank you for contributing to this project! I appreciate your efforts in helping to maintain code quality and improve the project for everyone.
+### Delete
+
+Interactive deletion requires confirmation:
+
+```bash
+chronicle delete a1b2c3d4
+```
+
+Explicit automation can bypass the prompt:
+
+```bash
+chronicle delete a1b2c3d4 --yes
+```
+
+### Export
+
+Human-readable Markdown:
+
+```bash
+chronicle export --format markdown --output journal.md
+```
+
+Machine-readable JSON:
+
+```bash
+chronicle export --format json --output journal.json
+```
+
+---
+
+## Developer workflow
+
+Common development tasks are exposed through the Makefile:
+
+```bash
+make install
+make test
+make check
+make doctor
+make build
+make docker-build
+```
+
+Run tests directly:
+
+```bash
+python -m pytest -q
+```
+
+Compile the source tree:
+
+```bash
+python -m compileall -q cli journal.py
+```
+
+---
+
+## What this project demonstrates
+
+ChronicleCLI is intentionally scoped small enough that the operational decisions remain visible in the codebase.
+
+The project demonstrates how I approach platform-oriented software:
+
+- design CLIs for **both people and automation**
+- make configuration **explicit and environment-aware**
+- build **health checks** that external systems can consume
+- protect state with **atomic writes and recovery paths**
+- preserve compatibility through **schema migration**
+- package software as a **reproducible artifact**
+- isolate runtime dependencies with **containers**
+- use **CI gates** before package and container production
+- separate application concerns so components can evolve independently
+- document operational decisions and failure boundaries, not only features
+
+The journal itself is intentionally simple. The platform engineering around it is the portfolio story.
+
+---
+
+## License
+
+MIT

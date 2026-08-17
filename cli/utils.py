@@ -1,68 +1,26 @@
-"""
-Module consist of tools, helper functions and utils
-"""
+"""Compatibility helpers and small utility functions."""
+from __future__ import annotations
 
-import json
-import os
-import re
-import typing as t
 from datetime import datetime, timezone
+from pathlib import Path
 
-ENTRIES_DIR = "./entries"
-ENTRIES_FILE = "./entries/entries.json"
-
-
-def check_entries_dir():
-    """
-    Check if entries directory is present, and if not, create the
-    directory and an initial JSON file.
-    """
-    if not os.path.exists(ENTRIES_DIR):
-        os.makedirs(ENTRIES_DIR)
-        with open(ENTRIES_FILE, "w", encoding="utf-8") as f:
-            # Create an empty array to store entries initially
-            json.dump([], f)
-
-    return ENTRIES_FILE
+from .config import load_settings
+from .storage import JournalStore
 
 
-def current_datetime():
-    """
-    Get the current UTC datetime and format it to a more human-readable format.
-    """
-    # Get the current datetime in UTC timezone
-    utc_datetime = datetime.now(timezone.utc)
-
-    # Format the datetime object to a more human-readable format
-    formatted_datetime = utc_datetime.strftime("%m/%d/%Y @ %I:%M:%S %p")
-
-    return formatted_datetime
+def current_datetime() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def search(keyword: str) -> t.List[t.Dict[str, str]]:
-    """Pass a keyword in, uses regex to search the JSON file for entries.
+def check_entries_dir() -> str:
+    return str(JournalStore().ensure())
 
-    Args:
-        keyword (str): Keyword used to query JSON file.
 
-    Returns:
-        search_data (List): List of entries matching the keyword.
+def search(keyword: str):
+    from .handlers import search_entries
 
-    TODO: - Fix permissions issue
-    """
-    search_data = []
+    return search_entries(JournalStore(), keyword)
 
-    if os.path.exists(ENTRIES_DIR):
-        with open(ENTRIES_DIR, "r", encoding="utf-8") as file:
-            entries = json.load(file)
 
-            for entry in entries:
-                if re.search(keyword, entry["title"], re.IGNORECASE) or re.search(
-                    keyword, entry["content"], re.IGNORECASE
-                ):
-                    search_data.append(entry)
-
-    if not search_data:
-        print(f"There are no entries with keyword: {keyword}")
-
-    return search_data
+def entries_file() -> Path:
+    return load_settings().entries_file

@@ -1,66 +1,59 @@
-"""
-Module to test cli handlers
-"""
-
 import json
-from uuid import UUID
+from pathlib import Path
 
-import pytest
-
-from ..cli import handlers as handler
-
-
-@pytest.fixture
-def temp_entries_file(tmp_path):  # pylint: disable=W0621
-    """
-    Fixture to create a temporary file for entries.
-    """
-    entries_dir = tmp_path / "entries"
-    entries_dir.mkdir()
-
-    # Create 'entries.json' file with an empty list
-    file_path = entries_dir / "entries.json"
-    with open(file_path, "w", encoding="utf-8") as f:
-        json.dump([], f)
-
-    print("Temporary entries file created:", file_path)  # Add debug output
-    return file_path
+from cli import handlers
+from cli.config import load_settings
+from cli.storage import JournalStore
 
 
-def test_add_entry_to_file(temp_entries_file):  # pylint: disable=W0621
-    """Test add entry to file handler."""
+def make_store(tmp_path: Path) -> JournalStore:
+    store = JournalStore(load_settings(tmp_path / "data"))
+    store.ensure()
+    return store
 
-    entry_data = {"title": "foo bar", "content": "Lorem ipsum"}
 
-    # Add the entry to the temporary entries file
-    handler.add_entry_to_file(entry_data, entries_file=str(temp_entries_file))
+def test_crud_search_and_stats(tmp_path):
+    store = make_store(tmp_path)
+    first = handlers.add_entry(
+        store,
+        title="Incident review",
+        content="Investigated a Docker networking issue",
+        tags=["docker", "support"],
+        mood="focused",
+    )
+    second = handlers.add_entry(
+        store,
+        title="Platform notes",
+        content="Learned about deployment health checks",
+        tags=["platform"],
+        mood="curious",
+    )
 
-    # Load the entries from the file
-    with open(temp_entries_file, "r", encoding="utf-8") as f:
-        entries = json.load(f)
+    assert handlers.resolve_entry(store, first["id"][:8])["title"] == "Incident review"
+    assert handlers.search_entries(store, "Docker")[0]["id"] == first["id"]
+    assert handlers.list_entries(store, tag="platform")[0]["id"] == second["id"]
 
-    # Check if one entry was added
-    assert len(entries) == 1
+    updated = handlers.update_entry(store, first["id"][:8], mood="proud", tags=["linux"])
+    assert updated["mood"] == "proud"
+    assert "linux" in updated["tags"]
 
-    # Validate the entry fields
-    entry = entries[0]
-    assert "id" in entry
-    assert "title" in entry
-    assert "content" in entry
-    assert "timestamp" in entry
+    stats = handlers.journal_stats(store)
+    assert stats["entries"] == 2
+    assert stats["tags"]["platform"] == 1
 
-    # Check if the ID is a valid UUID
-    try:
-        UUID(entry["id"], version=4)
-    except ValueError:
-        pytest.fail("Invalid UUID")
+    deleted = handlers.delete_entry(store, second["id"][:8])
+    assert deleted["id"] == second["id"]
+    assert handlers.journal_stats(store)["entries"] == 1
 
-    # Check the values
-    assert entry["title"] == "foo bar"
-    assert entry["content"] == "Lorem ipsum"
 
-    # Check if the timestamp is not none
-    try:
-        assert entry["timestamp"] is not None
-    except ValueError:
-        pytest.fail("Timestamp is empty")
+def test_exports_markdown_and_json(tmp_path):
+    store = make_store(tmp_path)
+    handlers.add_entry(store, title="One", content="Body", tags=["demo"])
+
+    markdown = handlers.export_entries(store, tmp_path / "journal.md", "markdown")
+    assert "# ChronicleCLI Export" in markdown.read_text(encoding="utf-8")
+    assert "## One" in markdown.read_text(encoding="utf-8")
+
+    json_path = handlers.export_entries(store, tmp_path / "journal.json", "json")
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    assert payload[0]["title"] == "One"

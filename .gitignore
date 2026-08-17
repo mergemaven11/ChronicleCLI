@@ -1,7 +1,14 @@
-entries
-__pycache__
-poetry_venv
+entries/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.venv/
+poetry_venv/
+build/
+dist/
+*.egg-info/
 *.tmp
 *.cache
 *.pyc
 .vscode/
+.env
