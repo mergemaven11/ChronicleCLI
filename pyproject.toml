@@ -1,10 +1,11 @@
 [tool.poetry]
 name = "chronicle_cli"
-version = "0.1.0"
-description = "ChronicleCLI is a command-line application for keeping a personal journal"
+version = "0.2.0"
+description = "A local-first, automation-friendly terminal journal with production-minded storage and diagnostics"
 authors = ["Scott <38087336+mergemaven11@users.noreply.github.com>"]
 license = "MIT"
 readme = "README.md"
+packages = [{ include = "cli" }]
 
 [tool.poetry.dependencies]
 python = "^3.10"
@@ -20,34 +21,25 @@ pylint = "^3.2.1"
 autopep8 = "^2.1.0"
 pre-commit = "^3.7.1"
 
+[tool.poetry.scripts]
+chronicle = "cli.app:app"
+
 [tool.pylint]
-disable = ["C0114", "C0115", "C0116"]  # Disable missing module, class, and function docstrings
+disable = ["C0114", "C0115", "C0116"]
 init-hook = 'import sys; sys.path.append(".")'
 
 [tool.mypy]
-mypy_path = ["./chronicle_cli"]
+mypy_path = ["."]
 explicit_package_bases = true
 python_version = "3.12"
 plugins = []
 
-
 [tool.black]
-line-length = 88
-target-version = ['py38', 'py39', 'py311']
-exclude = '''
-/(
-    \.git
-    | \.hg
-    | \.mypy_cache
-    | \.tox
-    | \.venv
-    | _build
-    | buck-out
-    | build
-    | dist
-    | (?!cli|journal\.py$).*  # Exclude everything except cli directory and journal.py
-)/
-'''
+line-length = 100
+target-version = ["py310", "py311", "py312"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [build-system]
 requires = ["poetry-core"]
